@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>企业报工即时统计系统</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.1/package/dist/xlsx.full.min.js"></script>
+    <style>
+        @keyframes scroll { 0% { transform: translateX(100%); } 100% { transform: translateX(-100%); } }
+        .animate-scroll { display: inline-block; white-space: nowrap; animation: scroll 15s linear infinite; }
+    </style>
+</head>
+<body class="bg-gray-100 font-sans antialiased">
+    <div id="app" class="max-w-md mx-auto min-h-screen bg-white flex flex-col shadow-2xl">
+        
+        <div v-if="logs.length > 0" class="bg-indigo-900 text-white overflow-hidden py-2 text-xs">
+            <div class="animate-scroll">
+                📢 最新动态：<span v-for="log in logs.slice(0,3)" class="mr-8">
+                    【{{ log.userName }}】已在 {{ log.location }} 完成打卡 ({{ log.time }})
+                </span>
+            </div>
+        </div>
+
+        <header class="p-4 bg-indigo-600 text-white flex justify-between items-center shadow-md">
+            <div>
+                <h1 class="text-xl font-black italic tracking-tighter">GEMINI WORK</h1>
+                <p class="text-[10px] opacity-75">3月统计周期：2026-03-01 ~ 2026-03-31</p>
+            </div>
+            <button @click="isAdmin = !isAdmin" class="bg-white/20 hover:bg-white/30 px-3 py-1 rounded-full text-xs border border-white/40 transition">
+                {{ isAdmin ? '返回打卡' : '管理后台' }}
+            </button>
+        </header>
+
+        <main class="flex-grow p-4 overflow-y-auto">
+            
+            <div v-if="!isAdmin">
+                <div class="bg-white border border-gray-100 rounded-3xl p-6 shadow-xl mb-6 relative overflow-hidden">
+                    <div class="absolute top-0 right-0 p-4 opacity-10 font-bold text-6xl italic text-indigo-600">{{ today.split('/')[2] }}</div>
+                    
+                    <div class="relative z-10">
+                        <label class="block text-gray-400 text-xs font-bold mb-2 uppercase tracking-widest">选择报工人员</label>
+                        <select v-model="selectedUser" class="w-full bg-gray-50 border-0 p-3 rounded-xl mb-4 focus:ring-2 focus:ring-indigo-500 transition">
+                            <option v-for="s in staffList" :value="s.name">{{ s.name }}</option>
+                        </select>
+
+                        <label class="block text-gray-400 text-xs font-bold mb-2 uppercase tracking-widest">当前工作地点</label>
+                        <input v-model="currentLoc" class="w-full bg-gray-50 border-0 p-3 rounded-xl mb-6 focus:ring-2 focus:ring-indigo-500 transition" placeholder="如：哈尔滨市南岗区">
+                        
+                        <button @click="handleCheckIn" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white py-4 rounded-2xl font-bold shadow-lg shadow-indigo-200 active:scale-95 transition-all">
+                            确认提交报工
+                        </button>
+                    </div>
+                </div>
+
+                <h3 class="font-bold text-gray-800 mb-3 px-2">我的出勤日历</h3>
+                <div class="grid grid-cols-7 gap-2 px-1 text-center">
+                    <div v-for="d in 31" :key="d" 
+                         :class="hasLogged(d) ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-gray-50 text-gray-300'"
+                         class="aspect-square flex items-center justify-center rounded-lg text-xs font-medium border border-transparent">
+                        {{ d }}
+                    </div>
+                </div>
+            </div>
+
+            <div v-else>
+                <div class="flex justify-between items-end mb-6">
+                    <div>
+                        <h2 class="text-2xl font-black text-gray-900">月度统计报表</h2>
+                        <p class="text-xs text-gray-400">系统已自动核算日薪与扣除项</p>
+                    </div>
+                    <button @click="exportExcel" class="bg-green-500 text-white p-2 rounded-lg shadow-lg">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                        </svg>
+                    </button>
+                </div>
+
+                <div v-for="staff in staffList" :key="staff.id" class="bg-white border border-gray-100 rounded-2xl p-4 mb-4 shadow-sm">
+                    <div class="flex justify-between items-center mb-4">
+                        <div class="flex items-center">
+                            <div class="w-10 h-10 bg-indigo-100 text-indigo-600 rounded-full flex items-center justify-center font-bold mr-3">{{ staff.name[0] }}</div>
+                            <div>
+                                <p class="font-bold text-gray-800">{{ staff.name }}</p>
+                                <p class="text-[10px] text-gray-400">标准日薪: ¥{{ staff.dailyRate }}</p>
+                            </div>
+                        </div>
+                        <div class="text-right">
+                            <span class="text-xs bg-indigo-50 text-indigo-600 px-2 py-1 rounded-md font-bold">出勤 {{ getWorkDays(staff.name) }} 天</span>
+                        </div>
+                    </div>
+
+                    <div class="bg-gray-50 rounded-xl p-3 grid grid-cols-3 gap-2 text-[11px] mb-3">
+                        <div>
+                            <p class="text-gray-400">加班奖金</p>
+                            <p class="text-green-600 font-bold">+¥{{ staff.bonus }}</p>
+                        </div>
+                        <div>
+                            <p class="text-gray-400">年金/个税</p>
+                            <p class="text-red-500 font-bold">-¥{{ staff.deduction }}</p>
+                        </div>
+                        <div class="text-right">
+                            <p class="text-gray-400">实发小计</p>
+                            <p class="text-indigo-600 font-bold">¥{{ calculateTotal(staff) }}</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </main>
+
+        <footer class="p-4 text-center">
+            <p class="text-[10px] text-gray-300 tracking-widest uppercase">Powered by Gemini AI Collaboration</p>
+        </footer>
+    </div>
+
+    <script>
+        const { createApp, ref, onMounted } = Vue
+        createApp({
+            setup() {
+                const isAdmin = ref(false)
+                const selectedUser = ref('张三')
+                const currentLoc = ref('')
+                const today = new Date().toLocaleDateString()
+                
+                // 模拟数据库数据
+                const staffList = ref([
+                    { id: 1, name: '张三', dailyRate: 500, bonus: 1200, deduction: 1500 },
+                    { id: 2, name: '李四', dailyRate: 450, bonus: 500, deduction: 1100 },
+                    { id: 3, name: '王五', dailyRate: 600, bonus: 2000, deduction: 2200 }
+                ])
+
+                // 从本地读取打卡记录
+                const logs = ref(JSON.parse(localStorage.getItem('cloud_logs')) || [])
+
+                // 提交打卡
+                const handleCheckIn = () => {
+                    if(!currentLoc.value) return alert('请输入工作地点');
+                    const newLog = {
+                        userName: selectedUser.value,
+                        location: currentLoc.value,
+                        date: today,
+                        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+                        day: new Date().getDate()
+                    };
+                    logs.value.unshift(newLog);
+                    localStorage.setItem('cloud_logs', JSON.stringify(logs.value));
+                    alert(`报工成功！今日地点：${currentLoc.value}`);
+                    currentLoc.value = '';
+                }
+
+                // 逻辑函数
+                const getWorkDays = (name) => logs.value.filter(l => l.userName === name).length;
+                const calculateTotal = (s) => (getWorkDays(s.name) * s.dailyRate) + s.bonus - s.deduction;
+                const hasLogged = (day) => logs.value.some(l => l.userName === selectedUser.value && l.day === day);
+
+                // 导出 Excel
+                const exportExcel = () => {
+                    const exportData = staffList.value.map(s => ({
+                        '姓名': s.name,
+                        '出勤天数': getWorkDays(s.name),
+                        '日薪标准': s.dailyRate,
+                        '加班奖金': s.bonus,
+                        '税/社保扣除': s.deduction,
+                        '本月实发工资': calculateTotal(s)
+                    }));
+                    const ws = XLSX.utils.json_to_sheet(exportData);
+                    const wb = XLSX.utils.book_new();
+                    XLSX.utils.book_append_sheet(wb, ws, "工资报表");
+                    XLSX.writeFile(wb, `3月报工统计_${new Date().getMonth()+1}月.xlsx`);
+                }
+
+                return { isAdmin, selectedUser, currentLoc, today, staffList, logs, handleCheckIn, getWorkDays, calculateTotal, hasLogged, exportExcel }
+            }
+        }).mount('#app')
+    </script>
+</body>
+</html>
